@@ -10,7 +10,7 @@ instructions.
 ### Prerequisites
 
 - A Linux virtual machine (this project targets a UTM-hosted Ubuntu VM).
-- Docker Engine and the `docker compose` plugin.
+- Docker Engine, Docker Compose with `up --wait --wait-timeout` support, and curl.
 - `make`, `git`, and `openssl`.
 
 ### Repository layout
@@ -60,8 +60,8 @@ No password lives in `.env`; all passwords come from `secrets/`.
 
 ### Secrets
 
-`make secrets` (invoked automatically by `make`/`make up`) creates, if
-missing, three `chmod 600` files under `secrets/` using `openssl rand -hex 16`:
+On empty storage, `make secrets` (also run by `make`/`make up`) fills in
+missing files under `secrets/` using `openssl rand -hex 16`. The three files have mode `600`:
 `db_root_password.txt`, `db_password.txt`, and `credentials.txt` (which holds
 `WP_ADMIN_PASSWORD` and `WP_USER_PASSWORD`). Existing files are never
 overwritten. These values are consumed during first-boot provisioning; replacing
@@ -77,9 +77,8 @@ grep -q 'kishino\.42\.fr' /etc/hosts || \
   echo "127.0.0.1 kishino.42.fr" | sudo tee -a /etc/hosts
 ```
 
-is required so that the VM resolves the configured domain to itself. For a
-browser running on the host machine, add the entry on the host and use the VM's
-IPv4 address instead of `127.0.0.1`. On a cloud-init image with
+is required so that the VM resolves the configured domain to itself. Use the VM's browser since HTTPS binds to loopback.
+On a cloud-init image with
 `manage_etc_hosts: true`, either re-run the command after a reboot or persist the
 entry through the cloud-init hosts template.
 
@@ -89,15 +88,17 @@ entry through the cloud-init hosts template.
 
 | Target        | Runs                                                                                  |
 |----------------|------------------------------------------------------------------------------------------|
-| `make` / `make up` | `dirs`, `secrets`, then `docker compose -f srcs/docker-compose.yml up -d --build`   |
+| `make` / `make up` | `preflight`, `dirs`, `secrets`, then Compose `up -d --build --wait --wait-timeout 240`   |
 | `make down`    | `docker compose -f srcs/docker-compose.yml down`                                       |
 | `make clean`   | `docker compose -f srcs/docker-compose.yml down --rmi all`                             |
-| `make fclean`  | `docker compose -f srcs/docker-compose.yml down -v --rmi all`, then removes `$(DATA_PATH)/wordpress` and `$(DATA_PATH)/mariadb` |
-| `make re`      | `fclean` then `up` (full rebuild from a clean state)                                   |
+| `make fclean`  | Alias for `clean`. The named volumes and bind directories survive. |
+| `make re`      | Same readiness checks as `up`, with `--force-recreate` |
+| `make preflight` | Reject unsafe paths and validate Compose interpolation without starting containers |
+| `make smoke` | Require HTTP 200 on the VM's HTTPS login page, bypassing system proxies |
 | `make logs`    | `docker compose -f srcs/docker-compose.yml logs -f`                                    |
 | `make ps`      | `docker compose -f srcs/docker-compose.yml ps`                                         |
-| `make dirs`    | Creates `$(DATA_PATH)/wordpress` and `$(DATA_PATH)/mariadb` on the host (elevating with `sudo` only if a plain `mkdir` fails) |
-| `make secrets` | Generates the three files under `secrets/` described above, without overwriting existing ones |
+| `make dirs`    | Creates `$(DATA_PATH)/wordpress` and `$(DATA_PATH)/mariadb` on the host (requires a writable parent directory) |
+| `make secrets` | Generates missing files only on empty storage. Populated or unreadable storage skips generation. |
 
 `docker-compose.yml` (in `srcs/`) declares the `inception` bridge network, the
 three services (each with an explicit `image:` tag, `restart: always`, and
@@ -173,8 +174,16 @@ physically backing them onto the host paths under `${DATA_PATH}`:
 - `${DATA_PATH}/wordpress` ↔ `wordpress_data` ↔ `/var/www/html` in both the `wordpress` and `nginx` containers (the latter mounts it read-only, so it can serve static assets directly)
 
 `make down` leaves these directories and volumes untouched — data survives a
-stop/start cycle. `make fclean` removes both the Docker volumes and the host
-directories, so the next `make` starts from an empty state.
+stop/start cycle. Neither `make fclean` nor `make re` clears the site.
+Keep the same `DATA_PATH` for the lifetime of the named volumes. Compose does
+not automatically change the bind device of an existing volume. For a fresh
+installation use a dedicated empty VM. Restore matching secrets with any data
+backup before starting the stack.
+
+To check the Makefile and resolved service configuration with synthetic values,
+run `python3 -B -m unittest discover -s tests -p test_startup.py -v`. The test
+uses a temporary project and an unavailable Docker socket. It needs the
+Compose plugin and does not start containers.
 
 ### Initialization flow (first boot on an empty volume)
 

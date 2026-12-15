@@ -88,22 +88,8 @@ sudo timedatectl set-ntp true
 timedatectl status
 ~~~
 
-既存のbind dataはDocker volume削除だけでは消えない。fresh build確認前に、削除せず退避する。
-
-~~~sh
-timestamp=$(date +%Y%m%d-%H%M%S)
-[ ! -d /home/kishino/data ] || \
-  sudo mv /home/kishino/data "/home/kishino/data.pre-eval-$timestamp"
-~~~
-
-続いて、EvalHub指定の全削除を **専用評価VMでだけ** 実行する。対象が0件なら
-`requires at least 1 argument` が出ても、次のcommandへ進めばよい。
-
-~~~sh
-docker stop $(docker ps -qa); docker rm $(docker ps -qa); \
-docker rmi -f $(docker images -qa); docker volume rm $(docker volume ls -q); \
-docker network rm $(docker network ls -q) 2>/dev/null
-~~~
+既存のデータを退避・削除する必要がない、空の専用評価VMを用意する。
+既存環境のコンテナ・イメージ・ボリュームを一括削除しない。
 
 最後に、本当に提出したremoteを空directoryへcloneする。GitHubの作業branchと42へ提出したcommitを
 混同しない。`SUBMISSION_URL` にはIntraに表示される提出先URLを入力する。
@@ -196,7 +182,7 @@ getent hosts kishino.42.fr
 ~~~
 
 - VM内browserなら `kishino.42.fr` は `127.0.0.1` へ向ける。
-- host側browserなら、hostの `/etc/hosts` で `kishino.42.fr` をVMのIPv4へ向ける。
+- HTTPS は VM のループバックだけで公開するため、VM 内のブラウザを使用する。
 - snapshot復帰後に時計がずれていたら、buildやcloneより先にNTPを直す。
 
 #### 3. 評価対象をfresh cloneする
@@ -217,19 +203,12 @@ git remote -v
 
 #### 4. clean buildを実演する
 
-EvalHub指定のDocker全削除は、他プロジェクトがない評価専用VMでだけ実行する。
-bind dataはDocker volume削除では消えないため、既存dataを削除せず退避してから `make` する。
+空の専用評価VMで実行する。既存データを復元する場合は対応する秘密情報を先に復元する。
 
 ~~~sh
-timestamp=$(date +%Y%m%d-%H%M%S)
-[ ! -d /home/kishino/data ] || \
-  sudo mv /home/kishino/data "/home/kishino/data.pre-eval-$timestamp"
-
-docker stop $(docker ps -qa); docker rm $(docker ps -qa); \
-docker rmi -f $(docker images -qa); docker volume rm $(docker volume ls -q); \
-docker network rm $(docker network ls -q) 2>/dev/null
-
+make preflight
 make
+make smoke
 docker compose -f srcs/docker-compose.yml ps
 curl -kfsSI https://kishino.42.fr
 ~~~
@@ -250,7 +229,7 @@ curl -kfsSI https://kishino.42.fr
 
 - 評価開始後は提出branchを更新しない。fresh cloneのSHAを評価者と最初に確認する。
 - secret値をterminal履歴、チャット、Git差分へ貼らない。必要ならlogin時だけ本人が参照する。
-- `make fclean` はbind dataも削除する。永続化確認用の投稿・comment作成後は実行しない。
+- `make fclean` はイメージも削除する。ボリュームと保存データは保持する。
 - Docker全削除commandを共有Macや他人のDocker環境で実行しない。
 - 自己署名certificateのbrowser警告は想定内。HTTPへ逃がさずHTTPSで続行する。
 - port変更は評価者が結果を確認するまでrollbackしない。
@@ -303,10 +282,10 @@ flowchart LR
 | volume mount | `srcs/docker-compose.yml:15-16,41-42,61-62` | `grep -nE 'mariadb_data|wordpress_data' srcs/docker-compose.yml` |
 | named volume host path | `srcs/docker-compose.yml:72-87` | `grep -nE 'driver_opts|device:' srcs/docker-compose.yml` |
 | Docker secrets | `srcs/docker-compose.yml:89-95` | `grep -nE '^secrets:|file:' srcs/docker-compose.yml` |
-| Make entrypoint | `Makefile:6-10` | `grep -nE '^all:|^up:' Makefile` |
-| 非破壊停止 | `Makefile:12-14` | `grep -nA2 '^down:' Makefile` |
-| 破壊的clean | `Makefile:16-26` | `grep -nE '^clean:|^fclean:|^re:' Makefile` |
-| secret生成・mode 600 | `Makefile:43-64` | `grep -nA22 '^secrets:' Makefile` |
+| Make entrypoint | `Makefile` | `grep -nE '^all:|^up:' Makefile` |
+| 非破壊停止 | `Makefile` | `grep -nA2 '^down:' Makefile` |
+| データを残すclean | `Makefile` | `grep -nE '^clean:|^fclean:|^re:' Makefile` |
+| secret生成・mode 600 | `Makefile` | `grep -nA22 '^secrets:' Makefile` |
 | MariaDB image | `srcs/requirements/mariadb/Dockerfile` | `nl -ba srcs/requirements/mariadb/Dockerfile` |
 | MariaDB port | `srcs/requirements/mariadb/conf/99-inception.cnf:2-4` | `grep -nE 'bind-address|port|skip-name' srcs/requirements/mariadb/conf/99-inception.cnf` |
 | foreground bootstrap | `srcs/requirements/mariadb/tools/entrypoint.sh:19-31` | `grep -nE 'bootstrap|FLUSH|CREATE|GRANT|ALTER|PROVISION' srcs/requirements/mariadb/tools/entrypoint.sh` |
@@ -615,8 +594,7 @@ docker exec wordpress wp option get blogdescription \
 期待: 3 containerが `restart: always` で復帰し、サイトと固有変更が残る。
 
 > [!WARNING]
-> `make fclean` はvolumeと `/home/kishino/data/{wordpress,mariadb}` を削除する。
-> persistence確認中は使わない。
+> `make fclean` はコンテナとイメージを削除する。ボリュームと保存データは保持する。
 
 ### K. daemon exit recovery（質問された場合）
 
@@ -645,7 +623,7 @@ reviewerがportを自由指定するため、以下の `8443` は指定値へ読
 
 | ファイル | 変更 |
 |---|---|
-| `srcs/docker-compose.yml` | `ports: ["443:443"]` → `ports: ["8443:8443"]` |
+| `srcs/docker-compose.yml` | `ports: ["127.0.0.1:443:443"]` → `ports: ["127.0.0.1:8443:8443"]` |
 | `srcs/requirements/nginx/conf/nginx.conf` | IPv4/IPv6の `listen 443 ssl` → `listen 8443 ssl` |
 | `srcs/requirements/nginx/Dockerfile` | `EXPOSE 443` → `EXPOSE 8443` |
 
@@ -660,6 +638,8 @@ git diff -- srcs/docker-compose.yml \
 ~~~
 
 出力がなければportは空いている。既存差分がある場合は、上書き前にreviewerと確認する。
+
+`make smoke` は元の443番専用です。8443番への変更中は下記の手順で確認し、元の設定を復元してから `make smoke` を実行します。
 
 #### 2. 編集
 
@@ -891,7 +871,7 @@ curl -kvI https://kishino.42.fr
 | HTTPS connection refused | Compose `ports`、nginx `listen`、container状態 |
 | certificate warning | 自己署名なら正常。CN/SANと期限だけ確認 |
 | loginできない | persisted accountとsecret fileの不一致を疑う。値を作り直すだけでは直らない |
-| 変更が消えた | named volume mountとhost device、`make fclean` 実行有無 |
+| 変更が消えた | named volume mountとhost device、起動時の `DATA_PATH` |
 | port変更後だけ失敗 | 全参照箇所、persisted config、rebuild対象を再確認 |
 
 ## 7. 最終チェックリスト
