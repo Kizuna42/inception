@@ -21,14 +21,15 @@ The project runs three services, each in its own container:
 Run all commands from the repository root.
 
 ```sh
+make preflight # validate paths and Compose settings
 make        # build (if needed) and start the whole stack
+make smoke  # check the local HTTPS login page
 make down   # stop and remove the containers, keeping images and data
-make fclean # also remove images, volumes, and all stored data
+make fclean # also remove images, keeping volumes and stored data
 ```
 
 After `make down`, running `make` again brings the site back up with all
-previous content intact. After `make fclean`, the next `make` starts from a
-completely empty site (a fresh WordPress installation).
+previous content intact. `make re` recreates the containers with the same data.
 
 ## Accessing the website and the admin dashboard
 
@@ -40,9 +41,7 @@ grep -q 'kishino\.42\.fr' /etc/hosts || \
   echo "127.0.0.1 kishino.42.fr" | sudo tee -a /etc/hosts
 ```
 
-This mapping is for a browser running inside the VM. If the browser runs on the
-host machine, add the entry to the host's `/etc/hosts` and replace `127.0.0.1`
-with the VM's IPv4 address.
+Use a browser inside the VM. Only its loopback interface publishes HTTPS.
 
 Some cloud-init images regenerate `/etc/hosts` during reboot. If that happens,
 re-run the command above or make the entry persistent through the VM's cloud-init
@@ -88,19 +87,12 @@ cat secrets/credentials.txt
 
 The generated files are provisioning inputs, not an automatic password-rotation
 mechanism. Deleting one while the existing WordPress and MariaDB data volumes are
-still in use creates a mismatch between the stored account password and the new
-file. For a deliberate full reset, first run `make fclean`, then remove the
-credential file and let the Makefile recreate it:
-
-```sh
-make fclean
-rm secrets/credentials.txt
-make secrets
-```
-
-`make fclean` permanently removes the site data, so back up anything important
-before using this reset flow. The `secrets/` directory is listed in `.gitignore`,
-so none of these files are ever tracked or pushed by git.
+still in use can lock you out. If either data directory contains an entry or
+cannot be inspected, `make` skips generation. It still tries to start the site.
+If files are missing, stop and restore the matching originals from your
+backup before running `make`. The preflight check validates paths and Compose
+settings only. It cannot verify credentials against a stored database.
+For an empty installation, use a fresh VM.
 
 ## Checking that everything is running
 

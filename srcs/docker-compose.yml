@@ -9,8 +9,8 @@ services:
     restart: always
     networks: [inception]
     environment:
-      MYSQL_DATABASE: ${MYSQL_DATABASE}
-      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?Set MYSQL_DATABASE before starting Inception}
+      MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER before starting Inception}
     secrets: [db_root_password, db_password]
     volumes:
       - mariadb_data:/var/lib/mysql
@@ -29,14 +29,14 @@ services:
     restart: always
     networks: [inception]
     environment:
-      DOMAIN_NAME: ${DOMAIN_NAME}
-      MYSQL_DATABASE: ${MYSQL_DATABASE}
-      MYSQL_USER: ${MYSQL_USER}
-      WP_TITLE: ${WP_TITLE}
-      WP_ADMIN_USER: ${WP_ADMIN_USER}
-      WP_ADMIN_EMAIL: ${WP_ADMIN_EMAIL}
-      WP_USER: ${WP_USER}
-      WP_USER_EMAIL: ${WP_USER_EMAIL}
+      DOMAIN_NAME: ${DOMAIN_NAME:?Set DOMAIN_NAME before starting Inception}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?Set MYSQL_DATABASE before starting Inception}
+      MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER before starting Inception}
+      WP_TITLE: ${WP_TITLE:?Set WP_TITLE before starting Inception}
+      WP_ADMIN_USER: ${WP_ADMIN_USER:?Set WP_ADMIN_USER before starting Inception}
+      WP_ADMIN_EMAIL: ${WP_ADMIN_EMAIL:?Set WP_ADMIN_EMAIL before starting Inception}
+      WP_USER: ${WP_USER:?Set WP_USER before starting Inception}
+      WP_USER_EMAIL: ${WP_USER_EMAIL:?Set WP_USER_EMAIL before starting Inception}
     secrets: [db_password, credentials]
     volumes:
       - wordpress_data:/var/www/html
@@ -57,7 +57,7 @@ services:
     container_name: nginx
     restart: always
     networks: [inception]
-    ports: ["443:443"]
+    ports: ["127.0.0.1:443:443"]
     volumes:
       - wordpress_data:/var/www/html:ro
     depends_on:
@@ -77,14 +77,14 @@ volumes:
     driver_opts:
       type: none
       o: bind
-      device: ${DATA_PATH}/mariadb
+      device: ${DATA_PATH:?Set DATA_PATH before starting Inception}/mariadb
   wordpress_data:
     name: wordpress_data
     driver: local
     driver_opts:
       type: none
       o: bind
-      device: ${DATA_PATH}/wordpress
+      device: ${DATA_PATH:?Set DATA_PATH before starting Inception}/wordpress
 
 secrets:
   db_root_password:

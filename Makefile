@@ -1,13 +1,20 @@
-DATA_PATH = /home/kishino/data
+export DATA_PATH ?= /home/kishino/data
 COMPOSE = docker compose -f srcs/docker-compose.yml
 
-.PHONY: all up down clean fclean re logs ps dirs secrets
+.PHONY: all up down clean fclean re logs ps dirs secrets preflight smoke
 
 all: up
 
 # Build and start the mandatory stack.
-up: dirs secrets
-	$(COMPOSE) up -d --build
+up re: dirs secrets
+	$(COMPOSE) up -d --build --wait --wait-timeout 240 $(if $(filter re,$@),--force-recreate)
+
+# Probe only the VM loopback listener, with no redirects or proxy.
+smoke:
+	@code=$$(curl --noproxy '*' --resolve kishino.42.fr:443:127.0.0.1 \
+		-ksS --max-time 10 -o /dev/null -w '%{http_code}' https://kishino.42.fr/wp-login.php) && \
+		test "$$code" = 200 || { echo "WordPress login is not ready" >&2; exit 1; }
+	@echo "WordPress login returned HTTP 200"
 
 # Stop containers while preserving images and data.
 down:
@@ -17,13 +24,8 @@ down:
 clean:
 	$(COMPOSE) down --rmi all
 
-# Remove containers, images, volumes, and the explicitly listed data directories.
-fclean:
-	$(COMPOSE) down -v --rmi all
-	sudo rm -rf $(DATA_PATH)/wordpress $(DATA_PATH)/mariadb
-
-# Recreate the complete stack from a clean state.
-re: fclean all
+# Compatibility target. Never delete named volumes or host data.
+fclean: clean
 
 # Follow logs from every service.
 logs:
@@ -33,17 +35,37 @@ logs:
 ps:
 	$(COMPOSE) ps
 
-# Create host bind directories, escalating only when normal permissions fail.
-dirs:
-	@mkdir -p $(DATA_PATH)/wordpress $(DATA_PATH)/mariadb 2>/dev/null || { \
-		sudo mkdir -p $(DATA_PATH)/wordpress $(DATA_PATH)/mariadb && \
-		sudo chown -R "$$(id -u):$$(id -g)" $(DATA_PATH)/wordpress $(DATA_PATH)/mariadb; \
-	}
+# Check the same path Compose will mount before creating directories.
+preflight:
+	@set -e; \
+	test -n "$$DATA_PATH" || { echo "DATA_PATH must not be empty" >&2; exit 1; }; \
+	case "$$DATA_PATH/" in \
+		*//*|*/../*|*/./*) echo "Invalid DATA_PATH" >&2; exit 1 ;; \
+		/*) ;; \
+		*) echo "DATA_PATH must be absolute" >&2; exit 1 ;; \
+	esac; \
+	for dir in "$$DATA_PATH" "$$DATA_PATH/wordpress" "$$DATA_PATH/mariadb"; do \
+		if [ -L "$$dir" ] || { [ -e "$$dir" ] && [ ! -d "$$dir" ]; }; then \
+			echo "Expected a real directory: $$dir" >&2; exit 1; \
+		fi; \
+	done
+	$(COMPOSE) config --quiet
 
-# Generate missing file-based secrets without overwriting existing credentials.
-secrets:
-	@mkdir -p secrets
+dirs: preflight
+	@mkdir -p "$$DATA_PATH/wordpress" "$$DATA_PATH/mariadb"
+
+# Only a fresh install may provision a new identity for the stored data.
+secrets: preflight
 	@set -e; umask 077; \
+	for dir in "$$DATA_PATH/mariadb" "$$DATA_PATH/wordpress"; do \
+		if [ -d "$$dir" ]; then \
+			if ! entry=$$(find "$$dir" -mindepth 1 -maxdepth 1 -print -quit) || [ -n "$$entry" ]; then \
+				echo "Keeping existing site configuration. Restore the matching files before starting." >&2; \
+				exit 0; \
+			fi; \
+		fi; \
+	done; \
+	mkdir -p secrets; \
 	if [ ! -f secrets/db_root_password.txt ]; then \
 		value=$$(openssl rand -hex 16); \
 		printf '%s' "$$value" > secrets/db_root_password.txt; \

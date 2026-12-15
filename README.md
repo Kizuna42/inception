@@ -23,8 +23,9 @@ network.
 ### Prerequisites
 
 - A Linux virtual machine (this project targets a UTM-hosted Ubuntu VM).
-- Docker Engine and the `docker compose` plugin.
-- `make`, `git`, and `openssl`.
+- Docker Engine and Docker Compose with `up --wait --wait-timeout` support.
+- `make`, `git`, `curl` and `openssl`. Use a dedicated VM with a writable
+  `/home/kishino/data` and no other deployments using these service names.
 
 ### Setup and build
 
@@ -33,14 +34,24 @@ git clone https://github.com/Kizuna42/inception.git
 cd inception
 grep -q 'kishino\.42\.fr' /etc/hosts || \
   echo "127.0.0.1 kishino.42.fr" | sudo tee -a /etc/hosts
+make preflight
 make
+make smoke
 ```
 
-`make` (equivalent to `make up`) creates the host data directories, generates the
-Docker secrets used for database and WordPress passwords, then builds and starts
-all three containers with `docker compose -f srcs/docker-compose.yml up -d --build`.
-The hosts entry above assumes the browser runs inside the VM. When accessing the
-site from the host machine, map `kishino.42.fr` to the VM's IPv4 address instead.
+`make preflight` validates the data paths and Compose configuration before
+writing files. If restoring a site, restore its matching secrets **before**
+starting it. Generating new passwords cannot update existing database users.
+
+Automatic setup creates missing files only when both data directories are
+empty or absent. If either contains data or cannot be inspected, it skips
+generation. Existing sites need their original matching setup.
+
+`make` prepares storage, builds images, and waits up
+to 240 seconds for Compose readiness. `make smoke` checks the WordPress login
+page on the VM's own loopback address at port 443. Run it with the original
+port mapping. Use a browser inside the VM.
+If startup fails, inspect `make ps` and `make logs` before retrying.
 
 ### Available `make` targets
 
@@ -49,8 +60,8 @@ site from the host machine, map `kishino.42.fr` to the VM's IPv4 address instead
 | `make` / `make up` | Prepare data directories and secrets, build images, start the stack |
 | `make down`  | Stop and remove containers, keep images, volumes, and data             |
 | `make clean` | `down` plus removal of the locally built images                        |
-| `make fclean`| `clean` with volumes removed and the host data directories deleted     |
-| `make re`    | `fclean` followed by `up`, i.e. a full rebuild from a clean state      |
+| `make fclean`| `clean` with named volumes and host data preserved     |
+| `make re`    | Rebuild and recreate containers while keeping stored data      |
 | `make logs`  | Follow the logs of every service                                       |
 | `make ps`    | Show the current state of the Compose services                        |
 
@@ -169,7 +180,7 @@ discovery. This project instead declares a dedicated bridge network, `inception`
 under `networks:`. Each container gets its own network namespace, containers
 resolve each other by service name through Docker's embedded DNS (nginx reaches
 `wordpress:9000`, WordPress reaches `mariadb:3306`), and only the nginx container
-publishes a port to the host (`443:443`), keeping WordPress and MariaDB
+publishes a port to the host (`127.0.0.1:443:443`), keeping WordPress and MariaDB
 unreachable from outside the Docker network entirely.
 
 ### Docker Volumes vs Bind Mounts

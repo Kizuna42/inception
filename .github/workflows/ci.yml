@@ -18,11 +18,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
 
@@ -59,18 +60,20 @@ jobs:
       DATA_PATH: /tmp/inception-data
       DOMAIN: kishino.42.fr
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Build and start (make up)
         run: make up DATA_PATH="$DATA_PATH"
 
       - name: Wait for healthy services
         run: |
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             states=$(docker inspect --format '{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' mariadb wordpress nginx)
             echo "$states"
             if [ "$(echo "$states" | grep -c ' running healthy')" -eq 2 ] \
-              && echo "$states" | grep -q '^/nginx running'; then
+              && grep -q '^/nginx running' <<< "$states"; then
               exit 0
             fi
             sleep 5
@@ -85,14 +88,15 @@ jobs:
             curl -sk --resolve "$DOMAIN:443:127.0.0.1" -o /dev/null -w '%{http_code}' "$@"
           }
           code=""
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             code=$(probe "https://$DOMAIN/" || true)
             [ "$code" = 200 ] && break
             sleep 2
           done
           echo "GET / -> $code"
           test "$code" = 200
-          curl -sk --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/" | grep -qi 'wordpress\|wp-content'
+          page=$(curl -fsSk --max-time 10 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/")
+          grep -qi 'wordpress\|wp-content' <<< "$page"
           code=$(probe "https://$DOMAIN/wp-login.php")
           echo "GET /wp-login.php -> $code"
           test "$code" = 200
@@ -109,7 +113,7 @@ jobs:
           # Positive control: the same call must complete a TLS 1.2 handshake
           # (exit 0 and a negotiated cipher), not just print the attempted version.
           if ! out=$(sclient -tls1_2) \
-            || ! echo "$out" | grep -Eq '^New, TLSv1\.2, Cipher is [A-Z0-9]'; then
+            || ! grep -Eq '^New, TLSv1\.2, Cipher is [A-Z0-9]' <<< "$out"; then
             echo "$out" >&2
             echo "TLS 1.2 control handshake did not complete; the checks below would be meaningless" >&2
             exit 1
@@ -121,7 +125,7 @@ jobs:
             fi
             # Only a protocol_version alert from the server counts as a refusal;
             # client-side errors (unknown option, no protocols available, ...) fail.
-            if ! echo "$out" | grep -q 'alert protocol version'; then
+            if ! grep -q 'alert protocol version' <<< "$out"; then
               echo "$out" >&2
               echo "$proto failed without a protocol_version alert from the server" >&2
               exit 1
@@ -153,15 +157,15 @@ jobs:
           }
           before=$(users)
           echo "users: $before"
-          echo "$before" | grep -q ',kishino,'
-          echo "$before" | grep -q ',guest,'
+          grep -q ',kishino,' <<< "$before"
+          grep -q ',guest,' <<< "$before"
           # A marker post only survives if the database itself was persisted.
           marker="ci-persistence-${GITHUB_RUN_ID:-local}-$(date +%s)"
           post_id=$(wpcli post create --post_title="$marker" --post_status=publish --porcelain)
           echo "marker post $post_id: $marker"
           make down
           make up DATA_PATH="$DATA_PATH"
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             [ "$(docker inspect --format '{{.State.Health.Status}}' wordpress)" = healthy ] && break
             sleep 5
           done
