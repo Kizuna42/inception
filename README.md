@@ -116,7 +116,8 @@ service has its own build context under `srcs/requirements/<service>/`:
   WordPress's static files, and forwards `.php` requests to `wordpress:9000` over
   FastCGI.
 - `wordpress/Dockerfile` — installs `php8.2-fpm` and the PHP extensions WordPress
-  needs, plus `wp-cli` pinned to a fixed release, and copies `conf/www.conf`
+  needs, plus `wp-cli` pinned to a fixed release and checked against that
+  release's published SHA-256, and copies `conf/www.conf`
   (PHP-FPM pool listening on `9000`) and `tools/entrypoint.sh`.
 - `mariadb/Dockerfile` — installs `mariadb-server`, copies
   `conf/99-inception.cnf` (binds MariaDB on all interfaces, port 3306) and

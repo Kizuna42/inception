@@ -20,7 +20,7 @@ done
 cd /var/www/html
 
 # Use the frozen ZIP release so long core paths are not truncated by the tar extractor.
-[ -f wp-load.php ] || wp core download https://wordpress.org/wordpress-7.1.zip --allow-root
+[ -f wp-load.php ] || wp core download https://wordpress.org/wordpress-7.1.5.zip --allow-root
 
 # Generate configuration once while keeping the database password out of the image.
 [ -f wp-config.php ] || wp config create \

@@ -203,7 +203,7 @@ Compose plugin and does not start containers.
 
 1. Waits (bounded retries) until it can reach MariaDB with the application
    credentials.
-2. Downloads the frozen WordPress 7.1 ZIP release into `/var/www/html` with
+2. Downloads the frozen WordPress 7.1.5 ZIP release into `/var/www/html` with
    `wp core download` only if `wp-load.php` is not already present (i.e. only
    on an empty volume).
 3. Creates `wp-config.php` with `wp config create` only if it does not exist
